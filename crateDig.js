@@ -1,6 +1,6 @@
 // NAME: Crate Dig
 // DESCRIPTION: Swipe through songs, keep the good ones, collect badges, share your taste.
-// AUTHOR: YOUR_USERNAME
+// AUTHOR: theusaoftheworld
 
 (function crateDig() {
   const S = window.Spicetify;
@@ -92,20 +92,56 @@
   }
 
   const genreCache = new Map();
-  async function genresFor(artistUri) {
-    if (!artistUri || !S.GraphQL?.Request) return [];
-    if (genreCache.has(artistUri)) return genreCache.get(artistUri);
+  async function spotifyGenres(artistUri) {
+    if (!S.GraphQL?.Request) return [];
     try {
       const def = S.GraphQL.Definitions?.queryArtistOverview ||
         { name: "queryArtistOverview", operation: "query", sha256Hash: GENRE_HASH, value: null };
       const res = await S.GraphQL.Request(def, { uri: artistUri, locale: S.Locale?.getLocale?.() || "", includePrerelease: false });
-      const genres = (res?.data?.artistUnion?.profile?.genres?.items || []).map((g) => g.name).filter(Boolean);
-      genreCache.set(artistUri, genres);
-      return genres;
+      return (res?.data?.artistUnion?.profile?.genres?.items || []).map((g) => g.name).filter(Boolean);
     } catch (e) {
       console.warn("[Crate Dig] genres unavailable", e);
       return [];
     }
+  }
+
+  let lookups = Promise.resolve();
+  function musicBrainzGenres(name) {
+    const result = lookups.then(async () => {
+      await sleep(1100);
+      const query = encodeURIComponent(`artist:"${name.replace(/["\\]/g, " ")}"`);
+      const res = await fetch(`https://musicbrainz.org/ws/2/artist?query=${query}&fmt=json&limit=5`);
+      if (!res.ok) throw new Error(`MusicBrainz ${res.status}`);
+      const found = (await res.json()).artists?.find((a) => a.name.toLowerCase() === name.toLowerCase());
+      return (found?.tags || [])
+        .filter((t) => t.count > 0)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 3)
+        .map((t) => t.name.toLowerCase());
+    });
+    lookups = result.catch(() => {});
+    return result;
+  }
+
+  function genresFor(artist) {
+    if (!artist?.uri) return Promise.resolve([]);
+    if (!genreCache.has(artist.uri)) {
+      genreCache.set(artist.uri, (async () => {
+        const own = await spotifyGenres(artist.uri);
+        return own.length ? own : musicBrainzGenres(artist.name);
+      })().catch((e) => {
+        console.warn("[Crate Dig] genres unavailable", e);
+        genreCache.delete(artist.uri);
+        return [];
+      }));
+    }
+    return genreCache.get(artist.uri);
+  }
+
+  function fillGenres() {
+    return Promise.all(data.matches.filter((m) => !m.genres?.length).map(async (m) => {
+      m.genres = await genresFor(m.artists?.[0]);
+    })).then(checkBadges);
   }
 
   function findNode(node, test) {
@@ -460,7 +496,7 @@
       const regular = match.artists.find((a) => counts[a.uri]?.n === ARTIST_AT);
       if (regular) spotlight(regular);
       keepSong(track.uri);
-      genresFor(match.artists[0]?.uri).then((g) => { match.genres = g; checkBadges(); });
+      genresFor(match.artists[0]).then((g) => { match.genres = g; checkBadges(); });
       addRadio(track.uri).catch((e) => console.warn("[Crate Dig]", e));
     }
     checkBadges();
@@ -562,6 +598,7 @@
     const sub = color("--spice-subtext", "#b3b3b3");
     const accent = color("--spice-button", "#1db954");
     const font = getComputedStyle(document.body).fontFamily;
+    const heading = `color-mix(in srgb, ${accent} 45%, ${text})`;
 
     const top = Object.entries(countArtists(data)).sort((a, b) => b[1].n - a[1].n)[0];
     const favorite = top && { uri: top[0], name: top[1].name, n: top[1].n };
@@ -596,7 +633,7 @@
     write(`Kept ${data.rights} of ${data.swipes} songs (${rate}%)`, 70, 175, 32, sub);
 
     if (cover) c.drawImage(cover, 70, 220, 420, 420);
-    write("Favorite artist", 530, 370, 28, accent, 700, 480);
+    write("Favorite artist", 530, 370, 28, heading, 700, 480);
     write(favorite?.name || "Nobody yet", 530, 440, 56, text, 700, 480);
     write("based on us :)", 530, 484, 22, sub, 400, 480);
     if (favorite) write(`${favorite.n} ${favorite.n === 1 ? "song" : "songs"} kept`, 530, 550, 28, text, 400, 480);
@@ -612,7 +649,7 @@
       c.fillStyle = accent;
       c.fillRect(70, y + 16, 940 * share, 10);
     };
-    write("Taste breakdown", 70, 720, 28, accent, 700);
+    write("Taste breakdown", 70, 720, 28, heading, 700);
 
     const genres = {};
     data.matches.flatMap((m) => m.genres || []).forEach((g) => (genres[g] = (genres[g] || 0) + 1));
@@ -658,7 +695,10 @@
       })
     );
     body.append(canvas, row);
-    drawCard(canvas).catch((e) => console.error("[Crate Dig]", e));
+    drawCard(canvas)
+      .then(fillGenres)
+      .then(() => canvas.isConnected && drawCard(canvas))
+      .catch((e) => console.error("[Crate Dig]", e));
   }
 
   function onKey(e) {
