@@ -31,20 +31,41 @@
   ];
 
   const fresh = () => ({ seen: [], matches: [], swipes: 0, rights: 0, streakR: 0, streakL: 0, night: false, artists: {}, badges: {}, playlist: null });
-  function load() {
+  let storeKey = KEY;
+  let data = fresh();
+  let seen = new Set();
+
+  async function accountId() {
     try {
-      const d = { ...fresh(), ...JSON.parse(S.LocalStorage.get(KEY)) };
-      const old = JSON.parse(S.LocalStorage.get("songswipe:seen")) || [];
-      if (!d.seen.length) d.seen = old;
-      return d;
-    } catch { return fresh(); }
+      const user = await S.Platform.UserAPI.getUser();
+      if (user?.username || user?.uri) return user.username || user.uri.split(":").pop();
+    } catch {}
+    try { return (await S.CosmosAsync.get("https://api.spotify.com/v1/me"))?.id || null; }
+    catch { return null; }
   }
-  const data = load();
-  const seen = new Set(data.seen);
+
+  function load(id) {
+    storeKey = id ? `${KEY}:${id}` : KEY;
+    try {
+      let saved = S.LocalStorage.get(storeKey);
+      if (id && !saved) {
+        saved = S.LocalStorage.get(KEY);
+        const swiped = JSON.parse(S.LocalStorage.get("songswipe:seen")) || [];
+        if (!saved && swiped.length) saved = JSON.stringify({ seen: swiped });
+        if (saved) {
+          S.LocalStorage.set(storeKey, saved);
+          S.LocalStorage.remove(KEY);
+          S.LocalStorage.remove("songswipe:seen");
+        }
+      }
+      data = { ...fresh(), ...JSON.parse(saved) };
+    } catch { data = fresh(); }
+    seen = new Set(data.seen);
+  }
   function save() {
     data.seen = [...seen].slice(-3000);
     data.matches = data.matches.slice(-500);
-    try { S.LocalStorage.set(KEY, JSON.stringify(data)); } catch (e) { console.error("[Crate Dig]", e); }
+    try { S.LocalStorage.set(storeKey, JSON.stringify(data)); } catch (e) { console.error("[Crate Dig]", e); }
   }
 
   function genreCount(d) { return new Set(d.matches.flatMap((m) => m.genres || [])).size; }
@@ -591,6 +612,25 @@
     img.src = src;
   });
 
+  async function getProfile() {
+    let name = "";
+    let images = [];
+    try {
+      const user = await S.Platform.UserAPI.getUser();
+      name = user?.displayName || "";
+      images = user?.images || [];
+    } catch {}
+    if (!name || !images.length) {
+      try {
+        const me = await S.CosmosAsync.get("https://api.spotify.com/v1/me");
+        name = name || me?.display_name || "";
+        if (!images.length) images = me?.images || [];
+      } catch {}
+    }
+    const url = (images[images.length - 1]?.url || "").replace("spotify:image:", "https://i.scdn.co/image/");
+    return { name, photo: url ? await loadImage(url) : null };
+  }
+
   async function drawCard(canvas) {
     const css = getComputedStyle(document.documentElement);
     const color = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
@@ -604,6 +644,7 @@
     const favorite = top && { uri: top[0], name: top[1].name, n: top[1].n };
     const favoriteSong = favorite && [...data.matches].reverse().find((m) => m.artists.some((a) => a.uri === favorite.uri));
     const cover = favoriteSong ? await loadImage(favoriteSong.art) : null;
+    const profile = await getProfile();
 
     canvas.width = 1080;
     canvas.height = 1350;
@@ -628,7 +669,24 @@
 
     write("Crate Dig", 1010, 1295, 30, sub, 700, 300, "right");
 
-    write("My Crate Dig", 70, 120, 64, text, 700);
+    write("My Crate Dig", 70, 120, 64, text, 700, 500);
+
+    if (profile.name || profile.photo) {
+      c.save();
+      c.beginPath();
+      c.arc(962, 108, 48, 0, Math.PI * 2);
+      c.clip();
+      if (profile.photo) {
+        const side = Math.min(profile.photo.width, profile.photo.height);
+        c.drawImage(profile.photo, (profile.photo.width - side) / 2, (profile.photo.height - side) / 2, side, side, 914, 60, 96, 96);
+      } else {
+        c.fillStyle = accent;
+        c.fillRect(914, 60, 96, 96);
+        write(profile.name.charAt(0).toUpperCase(), 962, 124, 46, text, 700, 96, "center");
+      }
+      c.restore();
+      write(profile.name, 894, 119, 32, text, 700, 290, "right");
+    }
     const rate = data.swipes ? Math.round((data.rights / data.swipes) * 100) : 0;
     write(`Kept ${data.rights} of ${data.swipes} songs (${rate}%)`, 70, 175, 32, sub);
 
@@ -770,5 +828,13 @@
   }
 
   const icon = '<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6.5"/><circle cx="8" cy="8" r="2"/></svg>';
-  new S.Topbar.Button("Crate Dig", icon, open);
+  (async () => {
+    let id = null;
+    for (let i = 0; i < 20 && !id; i++) {
+      id = await accountId();
+      if (!id) await sleep(500);
+    }
+    load(id);
+    new S.Topbar.Button("Crate Dig", icon, open);
+  })();
 })();
