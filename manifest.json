@@ -1,0 +1,17 @@
+{
+  "name": "Crate Dig",
+  "description": "Swipe through songs, keep the good ones, share your taste.",
+  "preview": "preview.png",
+  "main": "crateDig.js",
+  "readme": "README.md",
+  "authors": [
+    {
+      "name": "United States of America",
+      "url": "https://github.com/theusaoftheworld"
+    }
+  ],
+  "tags": [
+    "discovery",
+    "playlist"
+  ]
+}
