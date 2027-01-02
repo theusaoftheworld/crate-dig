@@ -458,7 +458,7 @@
     art.style.display = current && !message ? "block" : "none";
     if (current) art.src = imageUrl(current);
     $(".cd-title").textContent = message || current?.name || "Looking through the crates";
-    $(".cd-sub").textContent = message || !current ? "" : `${(current.artists || []).map((a) => a.name).join(", ")} · ${isNew(current) ? "new to you" : "your kind of thing"}`;
+    $(".cd-card .cd-sub").textContent = message || !current ? "" : `${(current.artists || []).map((a) => a.name).join(", ")} · ${isNew(current) ? "new to you" : "your kind of thing"}`;
   }
 
   async function next() {
