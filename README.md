@@ -43,6 +43,22 @@ spicetify apply
 
 It downloads the latest `crateDig.js` from this repo and runs it every time Spotify starts.
 
+# One-line install
+
+Windows (PowerShell):
+
+```
+iwr -useb https://raw.githubusercontent.com/theusaoftheworld/crate-dig/main/installation/install.ps1 | iex
+```
+
+macOS and Linux:
+
+```
+curl -fsSL https://raw.githubusercontent.com/theusaoftheworld/crate-dig/main/installation/install.sh | sh
+```
+
+This installs the auto-updating loader, which downloads and runs the latest version each time Spotify starts.
+
 ## Controls
 
 | Do this | Button or drag | Key |
